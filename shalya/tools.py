@@ -423,7 +423,8 @@ def web_tools(host, mx=MAX_TOOL_CHARS):
         try: d = host.read_url(url, remember=remember)
         except HostError as e: return err('read_url', e)
         if not d: return f'could not read {url} ({host.research_note})'
-        return flag_injection(clip(str(screened(host, url, d.text, 'read_url', 'url')), mx, keep=True), 'page', d.text)
+        s = screened(host, url, d.text, 'read_url', 'url')
+        return flag_injection(clip(str(s), mx, keep=True), 'page', s)
 
     def no_save_read(url: str,  # http(s) address
                      ) -> str:
@@ -478,7 +479,9 @@ def browser_tools(host, mx=MAX_TOOL_CHARS):
                   ) -> str:
         "A page as markdown."
         r = attempt('could not read the page', lambda: host.page_text(page))
-        return r if failed(r) else flag_injection(clip(str(screened(host, page or 'page', r, 'page_text', 'page')), mx, keep=True), 'page', r)
+        if failed(r): return r
+        s = screened(host, page or 'page', r, 'page_text', 'page')
+        return flag_injection(clip(str(s), mx, keep=True), 'page', s)
 
     @acts
     @summary(lambda a: 'Reload page' + (f' {a["page"]}' if a.get('page') else ''))
@@ -698,7 +701,8 @@ def session_tools(host, mx=MAX_TOOL_CHARS):
                       ) -> str:
         "Read recent IDE terminal output without running a command."
         text = host.terminal_text(int(lines)) or 'the terminal has printed nothing yet'
-        return flag_injection(clip(str(screened(host, 'terminal', text, 'read_terminal', 'shell')), mx, keep=True), 'shell output', text)
+        s = screened(host, 'terminal', text, 'read_terminal', 'shell')
+        return flag_injection(clip(str(s), mx, keep=True), 'shell output', s)
 
     return [run_python, inspect_python, restart_kernel, read_terminal]
 
