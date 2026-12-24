@@ -27,7 +27,7 @@ from fastcore.xtras import detect_mime
 from .core import (Hit, ERR, MAX_TOOL_CHARS, MAX_HITS, MAX_GREP_HITS, MAX_API, GIT_TOOLS,
                          GIT_READ_TOOLS, GIT_WRITE_TOOLS, WRITE_TOOLS, clip, clip_json, clip_lines, cmds,
                          edits, apply_edits, diff_text, err, failed, attempt, is_write, writes, acts, has_effect,
-                         ACTING_TOOLS, summary, summarise, one_line as _1, DENY, denied, Media, Refusal, guard_read, screened)
+                         ACTING_TOOLS, summary, summarise, one_line as _1, DENY, denied, Media, Refusal, guard_read, screened, flag_injection)
 from .host import (Host, HostError, LocalHost, host_err, path_scope, sqlite_path, refuse_sqlite, CodeHost, WebHost, BrowserHost, NotebookHost,
                          MemoryHost, AskHost, WatchHost, SessionHost, OwnPythonHost, ShellHost, ApiHost, GitHost)
 from .skills import Skill, find, skill_index
@@ -295,8 +295,8 @@ def file_tools(host, mx=MAX_TOOL_CHARS):
         if isinstance(text := screened(host, p, text, 'view_file'), Refusal): return str(text)
         try: view = str(lnhashview(text, start or None, end or None) if text is not None else lnhashview_file(str(p), start or None, end or None))
         except (OSError, UnicodeError) as e: return err(f'{p} is not text or a picture; view_file reads those two', e)
-        return clip_lines(view.splitlines(), start=(start or 1), n=mx,
-                          more='call view_file(path, start={next}) to continue')
+        return flag_injection(clip_lines(view.splitlines(), start=(start or 1), n=mx,
+                                         more='call view_file(path, start={next}) to continue'), 'file', text)
 
     @writes
     @summary(lambda a: f'Edit {a.get("path","")}')
@@ -371,7 +371,7 @@ def notebook_tools(host, mx=MAX_TOOL_CHARS):
         try: p = readable(host, path, must_exist=True); _, _, src = host.nb_cell(str(p), cell_id)
         except Exception as e: return err('could not read cell', e)
         if isinstance(src := screened(host, p, src, 'view_cell', 'cell'), Refusal): return str(src)
-        return clip_lines([f'{i}: {l}' for i, l in enumerate(src.splitlines() or [''], 1)], n=mx)
+        return flag_injection(clip_lines([f'{i}: {l}' for i, l in enumerate(src.splitlines() or [''], 1)], n=mx), 'cell', src)
 
     @writes
     @summary(lambda a: f'Edit {a.get("path","")} cell {a.get("cell_id","?")}')
@@ -422,7 +422,8 @@ def web_tools(host, mx=MAX_TOOL_CHARS):
         "Read a URL as text suited to its kind: article, PDF, repo file or transcript."
         try: d = host.read_url(url, remember=remember)
         except HostError as e: return err('read_url', e)
-        return clip(str(screened(host, url, d.text, 'read_url', 'url')) if d else f'could not read {url} ({host.research_note})', mx, keep=True)
+        if not d: return f'could not read {url} ({host.research_note})'
+        return flag_injection(clip(str(screened(host, url, d.text, 'read_url', 'url')), mx, keep=True), 'page', d.text)
 
     def no_save_read(url: str,  # http(s) address
                      ) -> str:
@@ -446,7 +447,8 @@ def research_tools(host, mx=MAX_TOOL_CHARS):
     def research(query: str,  # question or topic to settle
                  ) -> str:
         "Search the web and read the top results into one cited digest; slower than `web_search`, for what one page will not settle."
-        return clip(host.research(query) or f'nothing found ({host.research_note})', mx, keep=True)
+        r = host.research(query)
+        return flag_injection(clip(r, mx, keep=True), 'page', r) if r else f'nothing found ({host.research_note})'
 
     if not _can(host, 'web'): return []
     return [research]
@@ -476,7 +478,7 @@ def browser_tools(host, mx=MAX_TOOL_CHARS):
                   ) -> str:
         "A page as markdown."
         r = attempt('could not read the page', lambda: host.page_text(page))
-        return clip(r if failed(r) else str(screened(host, page or 'page', r, 'page_text', 'page')), mx, keep=True)
+        return r if failed(r) else flag_injection(clip(str(screened(host, page or 'page', r, 'page_text', 'page')), mx, keep=True), 'page', r)
 
     @acts
     @summary(lambda a: 'Reload page' + (f' {a["page"]}' if a.get('page') else ''))
@@ -696,7 +698,7 @@ def session_tools(host, mx=MAX_TOOL_CHARS):
                       ) -> str:
         "Read recent IDE terminal output without running a command."
         text = host.terminal_text(int(lines)) or 'the terminal has printed nothing yet'
-        return clip(str(screened(host, 'terminal', text, 'read_terminal', 'shell')), mx, keep=True)
+        return flag_injection(clip(str(screened(host, 'terminal', text, 'read_terminal', 'shell')), mx, keep=True), 'shell output', text)
 
     return [run_python, inspect_python, restart_kernel, read_terminal]
 
@@ -719,7 +721,7 @@ def shell_tools(host, mx=MAX_TOOL_CHARS):
         code, out = got
         if isinstance(out := screened(host, cmd, (out or '').rstrip(), 'run_shell', 'shell'), Refusal): return f'{out} (the command ran: exit {code})'
         head = f'exit {code}' + ('' if code == 0 else '  (command FAILED)')
-        body = clip(out or '(no output)', max(1, mx - len(ERR) - len(head) - 1), keep=True)
+        body = flag_injection(clip(out or '(no output)', max(1, mx - len(ERR) - len(head) - 1), keep=True), 'shell output', out)
         return f'{head}\n{body}' if code == 0 else f'{ERR}{head}\n{body}'
 
     @writes
@@ -744,7 +746,7 @@ def shell_tools(host, mx=MAX_TOOL_CHARS):
         if isinstance(got, str): return got
         state, text = got
         if isinstance(text := screened(host, started.get(run_id, run_id), text or '', 'shell_output', 'shell'), Refusal): return f'{text} (state: {state})'
-        return clip(f'{state}\n{text or "(no output yet)"}', mx, keep=True)
+        return flag_injection(clip(f'{state}\n{text or "(no output yet)"}', mx, keep=True), 'shell output', text)
 
     @acts
     @summary(lambda a: f'Stop {a.get("run_id", "?")}')
