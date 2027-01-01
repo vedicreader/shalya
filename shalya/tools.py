@@ -411,7 +411,8 @@ def web_tools(host, mx=MAX_TOOL_CHARS):
     def web_search(query: str,  # words to search the web for
                    ) -> str:
         "Search the web and return titles and URLs."
-        docs = host.web_search(query, n=MAX_HITS)
+        try: docs = host.web_search(query, n=MAX_HITS)
+        except HostError as e: return err('web_search', e)
         if not docs: return f'no results ({host.research_note})'
         return clip('\n'.join(f'{d.title}\n  {d.url}' for d in docs), mx)
 
@@ -446,7 +447,9 @@ def research_tools(host, mx=MAX_TOOL_CHARS):
     def research(query: str,  # question or topic to settle
                  ) -> str:
         "Search the web and read the top results into one cited digest; slower than `web_search`, for what one page will not settle."
-        return clip(host.research(query) or f'nothing found ({host.research_note})', mx, keep=True)
+        try: digest = host.research(query)
+        except HostError as e: return err('research', e)
+        return clip(digest or f'nothing found ({host.research_note})', mx, keep=True)
 
     if not _can(host, 'web'): return []
     return [research]

@@ -481,13 +481,14 @@ class LocalHost(Host, CodeHost, WebHost, NotebookHost, SessionHost, ShellHost, M
                  read_guard=None,       # `(ReadCheck) -> None | str | Refusal`: what the read tools may send
                  model_local=None,      # `() -> (local, model)` for the turn's model
                  url_ok=None,           # `(url) -> str | None`: the reason to refuse a URL; None refuses none
-                 on_read=None):         # `(tool, target, result)`: called after each `web_search`, `read_url` and `read`
+                 on_read=None,          # `(tool, target, result)`: called after each `web_search`, `read_url` and `read`
+                 web_guard=None):       # `(text)`: raises to stop a web query or URL before it leaves; None stops none
         self.sandbox = Sandbox(roots, read_outside=read_outside, deny=deny, read_roots=read_roots)
         self._added_roots = []         # excluded when resuming
         self.ns = ifnone(ns, {'__name__': '__main__'})
         self._approvals, self._note, self.web = approvals, note, web
         self.read_guard, self.model_local = read_guard, model_local
-        self.url_ok, self.on_read = url_ok, on_read
+        self.url_ok, self.on_read, self.web_guard = url_ok, on_read, web_guard
         self.transcript = []
         self._indexes, self._index_errors, self._index_thread = [], [], None
         self._pending = list(self._search_roots)
@@ -618,6 +619,14 @@ def _seen(self:LocalHost, tool, target, result):
     "Give one read to `on_read`, then return its `result`."
     if (f := getattr(self, 'on_read', None)): f(tool, target, result)
     return result
+
+@patch
+def _web_sent(self:LocalHost, text):
+    "`text` once `web_guard` lets it leave this machine; a guard that raises stops it with `HostError`."
+    if (g := getattr(self, 'web_guard', None)) is None: return text
+    try: g(str(text))
+    except Exception as e: raise HostError(f'not sent: {host_err(e)}') from e
+    return text
 
 # %% ../nbs/01_host.ipynb #26c39f55
 @patch
@@ -1240,10 +1249,10 @@ def _fossick(self:LocalHost):
 # %% ../nbs/01_host.ipynb #5d1cd1db
 @patch
 def web_search(self:LocalHost, query, n=20):
-    "Search the web through fossick. An empty query answers `[]` without reaching the network. A row that `url_ok` refuses is dropped."
+    "Search the web through fossick. An empty query answers `[]` without reaching the network. A row that `url_ok` refuses is dropped. A query that `web_guard` stops raises `HostError`."
     fossick = self._fossick()
     if not str(query).strip(): return []
-    rows = fossick.search(str(query), n=int(n))
+    rows = fossick.search(str(self._web_sent(query)), n=int(n))
     rows = [AttrDict(title=str(r.get('title', '')), url=str(r.get('href') or r.get('url', ''))) for r in rows]
     return self._seen('web_search', query, [r for r in rows if not self._url_refused(r.url)])
 
@@ -1404,8 +1413,9 @@ def read_page(fossick, url, sel=None, note=None, readers=READERS, thin=THIN_PAGE
 # %% ../nbs/01_host.ipynb #b7f2f630
 @patch
 def read_url(self:LocalHost, url, remember=True, sel=None):
-    "One page as markdown. `remember=False` keeps sensitive or low-quality results ephemeral. A URL that `url_ok` refuses raises `HostError`."
+    "One page as markdown. `remember=False` keeps sensitive or low-quality results ephemeral. A URL that `url_ok` refuses raises `HostError`, and so does one that `web_guard` stops."
     if (why := self._url_refused(url)): raise HostError(f'refused {url}: {why}')
+    self._web_sent(url)
     got = read_page(self._fossick(), url, sel=sel, note=self.note,
                     readers=self.READERS, thin=self.THIN_PAGE, session_hosts=self.SESSION_HOSTS, fetch_kw=self.FETCH_KW, types=self.TYPES)
     if got and got.url != url and (why := self._url_refused(got.url)): raise HostError(f'refused {got.url}: {why}')
@@ -1414,8 +1424,8 @@ def read_url(self:LocalHost, url, remember=True, sel=None):
 # %% ../nbs/01_host.ipynb #85171ef8
 @patch
 def research(self:LocalHost, query):
-    "A cited digest of the top web results for `query`, written by fossick."
-    return str((self._fossick().research(str(query), auto=False) or {}).get('digest') or '')
+    "A cited digest of the top web results for `query`, written by fossick. A query that `web_guard` stops raises `HostError`."
+    return str((self._fossick().research(str(self._web_sent(query)), auto=False) or {}).get('digest') or '')
 
 # %% ../nbs/01_host.ipynb #fac19fe7
 @patch(as_prop=True)
