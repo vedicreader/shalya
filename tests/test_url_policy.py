@@ -77,3 +77,49 @@ def test_the_defaults_change_nothing(tmp_path):
     assert [r.url for r in h.web_search('q')] == [r['href'] for r in ROWS]
     assert h.read_url('https://bad.com/b').text == LONG and f.asked == ['https://bad.com/b']
     assert h.read(str(tmp_path/'a.txt')) == 'hello'
+
+
+class _Searcher(_Fossick):
+    "A fossick that also keeps the queries it was asked, for search and research."
+    def __init__(self): super().__init__(); self.queries = []
+    def search(self, q, n=20): self.queries.append(q); return super().search(q, n)
+    def research(self, q, auto=False): self.queries.append(q); return dict(digest='a digest')
+
+
+def no_email(text):
+    if '@' in text or '%40' in text.lower(): raise ValueError('it holds an email address')
+
+
+def _guarded(tmp_path):
+    h, f = LocalHost([str(tmp_path)], index=False, web_guard=no_email), _Searcher()
+    h._fossick = lambda: f
+    return h, f
+
+
+def test_a_stopped_query_never_reaches_the_search(tmp_path):
+    h, f = _guarded(tmp_path)
+    with pytest.raises(HostError, match='it holds an email address'): h.web_search('who is sam@example.com')
+    with pytest.raises(HostError, match='not sent'): h.research('who is sam@example.com')
+    assert f.queries == []
+    assert [r.url for r in h.web_search('weather melbourne')] == [r['href'] for r in ROWS] and f.queries == ['weather melbourne']
+
+
+def test_a_stopped_url_is_never_fetched(tmp_path):
+    h, f = _guarded(tmp_path)
+    with pytest.raises(HostError, match='not sent'): h.read_url('https://good.org/u/sam%40example.com')
+    assert f.asked == []
+
+
+def test_the_web_tools_tell_the_model_and_send_nothing(tmp_path):
+    from shalya.tools import research_tools
+    h, f = _guarded(tmp_path)
+    tools = {t.__name__: t for t in web_tools(h) + research_tools(h)}
+    said = [tools['web_search']('mail sam@example.com'), tools['read_url']('https://good.org/a?to=sam@example.com'),
+            tools['research']('sam@example.com')]
+    assert all(s.startswith('ERROR: ') and 'not sent' in s and 'sam@example.com' not in s for s in said)
+    assert f.queries == [] and f.asked == []
+
+
+def test_no_web_guard_sends_as_typed(tmp_path):
+    h, f = _host(tmp_path)
+    assert h.web_guard is None and h.read_url('https://good.org/a?to=sam@example.com').text == LONG
