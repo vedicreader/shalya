@@ -22,18 +22,15 @@ dependencies = ["fastcore>=2.1.16","exhash>=0.4.9","vishalakshi>=0.1.17","fastsp
 
 [project.optional-dependencies]
 tmux = ["fastmux>=0.0.2"]
-dev = ["nbdev>=3.3.25", "notebook>=7.6.1", "pytest>=8.0.0", "fastmux>=0.0.2"]
+dev = ["fastship>=0.1.56", "notebook>=7.6.1", "pytest>=8.0.0", "fastmux>=0.0.2"]
 
 [project.urls]
 Repository = "https://github.com/vedicreader/shalya"
 Documentation = "https://vedicreader.github.io/shalya/"
 
-[project.entry-points.nbdev]
+
+[project.entry-points.fastship]
 shalya = "shalya._modidx:d"
-
-[tool.nbdev]
-tst_flags = "notest"
-
 [tool.hatch.build.targets.wheel]
 packages = ["shalya"]
 
@@ -44,5 +41,16 @@ include = ["/shalya", "/README.md", "/pyproject.toml"]
 path = "shalya/__init__.py"
 
 # CI and the docs build install `.[dev]`; the group points at the extra so `uv sync` keeps working.
+
+[tool.fastship]
+ship-path = "nbs"
+tst-flags = "notest"
+math = "dollars"
+title = "shalya"
+site-url = "https://vedicreader.github.io/shalya"
+description = "the tools an agent is given, and the host that answers them"
+open-graph = true
+twitter-card = true
+toc = true
 [dependency-groups]
 dev = ["shalya[dev]"]
